@@ -1,43 +1,22 @@
-# 中国铁路时刻表 GTFS | China Railway Timetable GTFS
+# 中国铁路原生 GCJ-02 轨线库（Arukuaraundo Fork）
 
-本仓库发布的 GTFS 仅覆盖中国国家铁路公司的铁路、车次、车站，且仅包括线路走向、
-车站名称与坐标、列车时刻。不包含如无障碍设施、车票费用等其他信息。GTFS 格式的
-详细信息请参见 <https://gtfs.org/>。本仓库的 GTFS 数据以 CC BY 4.0 协议发布。
-详情请见 [LICENSE](./LICENSE)。
+本仓库 Fork 自 [wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs)，遵循原仓库 **CC BY 4.0** 协议（详见 [LICENSE](./LICENSE)），运行数据由 [RailGo-Parser](https://github.com/RailGoApps/RailGo-Parser) 获取。
 
-The GTFS feed published by this repository covers stations, routes, and
-trips from China State Railway Group Co., Ltd.. The feed covers only
-timetables, railway lines' station list, station coordinates, and
-train timetables. Other information, such as accessibility and fare info,
-are not included. Please refer to <https://gtfs.org/> for more information
-on the format. The GTFS data released by this repository is available under the
-CC BY 4.0 license. Please refer to [LICENSE](./LICENSE) for more details.
+## Fork 改造说明
 
-## 数据来源 | Data Source
+原仓库在 GitHub Actions 中执行 `gen_gtfs.py` 时，需要将数百万轨线点由 `GCJ-02` 反向迭代转为 `WGS-84`，容易触及 6 小时超时上限。
 
-GTFS 数据每日更新一次。可以在 Releases 中下载数据。车站坐标来自
-[OpenStreetMap](https://openstreetmap.org)。运行数据采用
-[RailGo-Parser](https://github.com/RailGoApps/Railgo-Parser) 获取
+本 Fork 面向国内地图（高德 / 腾讯 / 微信小程序 `<map>`）原生 **GCJ-02** 坐标需求做了轻量化改造：
+- 保留上游 `scrape.py` 抓取 `export/railgo.sqlite`；
+- 新增 [export_gcj02_tracks.py](./export_gcj02_tracks.py)，跳过 `WGS-84` 转换，直接对原生 `GCJ-02` 轨线去重并执行 18m Douglas-Peucker 保拐点抽稀，十秒级产出精简 SQLite 库 `rail_tracks_gcj02.sqlite.gz` 并发布至 GitHub Releases；
+- 定时更新频率调整为**每周一次**（北京时间周一凌晨 02:00），同时保留 `workflow_dispatch` 手动触发。
 
-The GTFS feed updates daily. You can download the feed from GitHub releases.
-Station coordinate data are obtained from
-[OpenStreetMap](https://openstreetmap.org). Timetable data are fetched using
-[RailGo-Parser](https://github.com/RailGoApps/Railgo-Parser).
+## 产物结构（`rail_tracks_gcj02.sqlite`）
 
-## 约定 | Conventions
+- `meta`：生成时间、坐标系（`GCJ-02`）、车次与唯一轨线统计；
+- `shapes(shape_id, point_count, polyline)`：去重并抽稀后的原生 GCJ-02 `"lng,lat;lng,lat"` 轨线；
+- `trains(train_no, train_code, raw_number, shape_id, stops_json)`：按标准化车次号（含 `/` 拆分的双车次）索引；
+- `station_trains(station_name, train_no, stop_seq)`：按标准化站名建索引，便于调图未命中车次号时按起止站秒查同走廊车次。
 
-车站坐标遵循 GTFS 格式，采用 WGS84，**不采用 GCJ-02**。
-导入车站坐标时请注意坐标系。
-
-中国铁路跨线车较多。虽然 GTFS 标准中规定每一个 trip（车次）必须有路线 ID，考虑到
-跨线车数量庞大，本仓库发布的 GTFS 中，车次的路线 ID 固定为车次，如“G1”、
-“1356”、“T3267”等。
-
-Station coordinates follow GTFS specifications and uses WGS84 **instead of
-GCJ-02.** Please use the correct coordinate system when importing the data.
-
-China Railway runs through services regularly. The GTFS standard
-specification requires each trip to have a route ID. Considering
-the amount of through trains in the CR system, the route ID of trips
-in the GTFS files released by this repo will be the trip's short name
-instead of route ID, e.g. "G1", "1356", "T3267".
+最新产物固定下载地址：
+`https://github.com/Arukuaraundo/chinese-railway-gtfs/releases/latest/download/rail_tracks_gcj02.sqlite.gz`

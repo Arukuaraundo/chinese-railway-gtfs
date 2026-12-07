@@ -1,4 +1,4 @@
-name: Scrape and Generate GTFS
+name: Scrape and Export GCJ-02 Rail Tracks
 
 on:
   workflow_dispatch:
@@ -6,7 +6,8 @@ on:
       railgo_db_url:
         description: railgo sqlite url (empty = scrape)
   schedule:
-    - cron: "0 0 * * *"
+    # Weekly on Monday 02:00 CST (Sunday 18:00 UTC)
+    - cron: "0 18 * * 0"
 
 concurrency:
   group: update
@@ -38,17 +39,18 @@ jobs:
         with:
           path: export/railgo.sqlite
           archive: false
+          retention-days: 3
 
-  generate_gtfs:
+  export_gcj02:
     needs: scrape
     # `scrape` is skipped when a URL is supplied, so `always()` keeps this job
     # from being skipped with it; the steps below pick the data source. On the
     # scrape path it waits for scrape and only runs if scrape succeeded.
     if: ${{ always() && !cancelled() && (inputs.railgo_db_url != '' || needs.scrape.result == 'success') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v5
 
       # Normal path: the database produced by `scrape`
       - name: Download scraped database
@@ -65,12 +67,19 @@ jobs:
         run: |
           curl --fail --location --retry 3 --output railgo.sqlite "$DB_URL"
 
-      - run: uv run gen_gtfs.py
+      # Export native GCJ-02 railway tracks directly (skips the 6h WGS-84 conversion)
+      - name: Export compact native GCJ-02 rail track database
+        id: export
+        run: |
+          SUMMARY=$(python3 export_gcj02_tracks.py railgo.sqlite)
+          echo "summary=$SUMMARY" >> "$GITHUB_OUTPUT"
+          echo "Export summary: $SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
           archive: false
-          path: export/output_gtfs.zip
+          path: export/rail_tracks_gcj02.sqlite.gz
+          retention-days: 3
 
   line_scraper:
     runs-on: ubuntu-latest
@@ -86,8 +95,6 @@ jobs:
         with:
           use-flakehub: false
 
-      # The scraper is a Gleam project whose toolchain comes from the repo flake;
-      # it must run from inside line_scraper, and only its stdout is the JSON feed.
       - name: Scrape line data
         id: scrape
         working-directory: line_scraper
@@ -99,26 +106,25 @@ jobs:
         with:
           path: line_scraper/lines.json
           archive: false
+          retention-days: 3
 
   release:
     needs:
-      - generate_gtfs
+      - export_gcj02
       - line_scraper
-    if: ${{ always() && !cancelled() && needs.generate_gtfs.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.export_gcj02.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
 
-      - name: Download generated GTFS
+      - name: Download exported GCJ-02 rail tracks
         uses: actions/download-artifact@v8
         with:
-          name: output_gtfs.zip
+          name: rail_tracks_gcj02.sqlite.gz
           skip-decompress: true
 
-      # Present only when the line scrape succeeded; the release goes out
-      # without it otherwise.
       - name: Download scraped lines
         if: ${{ needs.line_scraper.outputs.scraped == 'true' }}
         uses: actions/download-artifact@v8
@@ -128,7 +134,7 @@ jobs:
       - name: Create timestamp tag
         id: tag
         run: |
-          TAG="gtfs-$(date -u +'%Y%m%d-%H%M%S')"
+          TAG="rail-gcj02-$(date -u +'%Y%m%d-%H%M%S')"
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -138,9 +144,13 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: ${{ steps.tag.outputs.tag }}
+          make_latest: true
           body: |
-            Preview the GTFS file on [Paiagram](https://paiagram.com/nightly/?open=/api/proxy?url=https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/${{ steps.tag.outputs.tag }}/output_gtfs.zip).
+            Compact native **GCJ-02** China Railway track database (`rail_tracks_gcj02.sqlite.gz`) for Arukuaraundo.
+
+            - Coordinate system: **GCJ-02** (native output from RailGo-Parser, simplified with 18m Douglas-Peucker, no WGS-84 round-trip)
+            - Upstream attribution (CC BY 4.0): forked from [wensimehrp/chinese-railway-gtfs](https://github.com/wensimehrp/chinese-railway-gtfs), powered by [RailGo-Parser](https://github.com/RailGoApps/RailGo-Parser).
           fail_on_unmatched_files: false
           files: |
-            output_gtfs.zip
+            rail_tracks_gcj02.sqlite.gz
             lines.json
