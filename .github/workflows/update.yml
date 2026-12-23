@@ -31,7 +31,32 @@ jobs:
         with:
           use-flakehub: false
 
-      - run: nix develop --command ./scrape.py
+      - name: Scrape rail data (upstream main + 12306 backfill, fallback to pinned bae3e79)
+        run: |
+          set -euo pipefail
+          MIN_ROUTED=1000
+
+          check_routed() {
+            python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          from backfill_routes import count_routed_trains
+
+          total, routed = count_routed_trains(Path("export/railgo.sqlite"))
+          print(f"[check_routed] total={total} routed={routed}")
+          sys.exit(0 if routed >= 1000 else 1)
+          PY
+          }
+
+          if nix develop --command ./scrape.py && check_routed; then
+            echo "Primary scrape (upstream main + backfill) succeeded."
+          else
+            echo "::warning::Primary scrape failed or produced <${MIN_ROUTED} routed trains; falling back to pinned RailGo-Parser@bae3e79."
+            rm -rf .mongodb export/railgo.sqlite
+            chmod +x ./scrape_fallback.py
+            nix develop --command ./scrape_fallback.py
+            check_routed
+          fi
 
       # archive: false stores the file as-is. With archiving off the artifact
       # is named after the file, so downstream requests it as `railgo.sqlite`.

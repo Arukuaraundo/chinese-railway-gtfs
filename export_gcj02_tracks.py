@@ -32,6 +32,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import sqlite3
@@ -48,6 +49,8 @@ OUTPUT_GZ = OUTPUT_DIR / "rail_tracks_gcj02.sqlite.gz"
 # 18m perpendicular tolerance keeps every HSR curve, bridge, and switch crisp
 DP_TOLERANCE_METERS = 18.0
 M_PER_DEG = 111320.0
+MIN_INDEXED_TRAINS = int(os.environ.get("MIN_INDEXED_TRAINS", "1000"))
+MIN_UNIQUE_SHAPES = int(os.environ.get("MIN_UNIQUE_SHAPES", "1000"))
 
 
 def log(msg: str) -> None:
@@ -285,6 +288,20 @@ def export_tracks(input_path: Path, output_db: Path, output_gz: Path) -> None:
                     station_rows.append((st_name, tn, seq))
 
     src.close()
+
+    if len(train_rows) < MIN_INDEXED_TRAINS or len(shape_rows) < MIN_UNIQUE_SHAPES:
+        dst.close()
+        if output_db.exists():
+            output_db.unlink()
+        if output_gz.exists():
+            output_gz.unlink()
+        raise RuntimeError(
+            f"Refusing to export incomplete rail tracks DB: "
+            f"raw_trains={raw_train_count}, usable={usable_train_count}, "
+            f"indexed={len(train_rows)} (min={MIN_INDEXED_TRAINS}), "
+            f"unique_shapes={len(shape_rows)} (min={MIN_UNIQUE_SHAPES}), "
+            f"skipped_no_route={skipped_no_route}"
+        )
 
     dst.executemany(
         "INSERT INTO shapes (shape_id, point_count, polyline) VALUES (?, ?, ?)",

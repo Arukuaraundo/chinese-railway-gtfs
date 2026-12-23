@@ -12,6 +12,7 @@
 import subprocess
 from pathlib import Path
 
+from backfill_routes import backfill_railgo_sqlite
 from railgo.parser.entry import launchMainPipe, resetWorks
 
 mongod = subprocess.Popen("railgo-mongod")
@@ -23,3 +24,7 @@ try:
 finally:
     mongod.terminate()
     mongod.wait()
+
+# Dual-mode safety net: keep any routes produced by upstream RailGo-Parser,
+# and automatically backfill missing routes via 12306 getTrainMapLine.
+backfill_railgo_sqlite(Path("export/railgo.sqlite"))
